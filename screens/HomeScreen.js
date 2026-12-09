@@ -353,6 +353,8 @@ export const HomeScreen = () => {
                             showsHorizontalScrollIndicator={false}
                             keyExtractor={(item, idx) => `cw-${item.id}-${idx}`}
                             contentContainerStyle={styles.horizontalList}
+                            style={isTV ? { overflow: 'visible' } : undefined}
+                            removeClippedSubviews={!isTV}
                             renderItem={({ item }) => {
                                 const progress =
                                     item.duration > 0
@@ -431,6 +433,8 @@ export const HomeScreen = () => {
                         showsHorizontalScrollIndicator={false}
                         keyExtractor={(item) => `top10-${item.id}`}
                         contentContainerStyle={styles.horizontalList}
+                        style={isTV ? { overflow: 'visible' } : undefined}
+                        removeClippedSubviews={!isTV}
                         renderItem={({ item, index }) => (
                             <MovieCard item={item} rank={index + 1} showMatch={true} />
                         )}
@@ -452,6 +456,8 @@ export const HomeScreen = () => {
                         showsHorizontalScrollIndicator={false}
                         keyExtractor={(item) => `ai-${item.id}`}
                         contentContainerStyle={styles.horizontalList}
+                        style={isTV ? { overflow: 'visible' } : undefined}
+                        removeClippedSubviews={!isTV}
                         renderItem={({ item }) => <MovieCard item={item} showMatch={true} />}
                     />
                 </View>
@@ -473,6 +479,8 @@ export const HomeScreen = () => {
                         showsHorizontalScrollIndicator={false}
                         keyExtractor={(item) => `tv-${item.id}`}
                         contentContainerStyle={styles.horizontalList}
+                        style={isTV ? { overflow: 'visible' } : undefined}
+                        removeClippedSubviews={!isTV}
                         renderItem={({ item }) => <MovieCard item={item} />}
                     />
                 </View>
@@ -494,6 +502,8 @@ export const HomeScreen = () => {
                         showsHorizontalScrollIndicator={false}
                         keyExtractor={(item) => `movie-${item.id}`}
                         contentContainerStyle={styles.horizontalList}
+                        style={isTV ? { overflow: 'visible' } : undefined}
+                        removeClippedSubviews={!isTV}
                         renderItem={({ item }) => <MovieCard item={item} />}
                     />
                 </View>
@@ -851,7 +861,8 @@ const styles = StyleSheet.create({
         letterSpacing: 0.5,
     },
     horizontalList: {
-        paddingHorizontal: isTV ? 28 : 18,
+        paddingHorizontal: isTV ? 32 : 18,
+        paddingVertical: isTV ? 14 : 0,
     },
     cwCard: {
         width: 170,

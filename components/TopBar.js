@@ -78,7 +78,7 @@ export const TopBar = () => {
                                     style={styles.aiPillGradient}
                                 >
                                     <Sparkles size={14} color="#FF2442" />
-                                    <Text style={styles.aiPillText}>AI Discover</Text>
+                                    <Text style={styles.aiPillText}>Discover</Text>
                                 </LinearGradient>
                             </Pressable>
 

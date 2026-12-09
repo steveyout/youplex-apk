@@ -207,7 +207,7 @@ export const MovieDetailScreen = ({ navigation, route }) => {
                         <View style={styles.matchBadgeRow}>
                             <View style={styles.matchBadge}>
                                 <Flame color="#FF2442" size={13} />
-                                <Text style={styles.matchText}>99% Match by AI</Text>
+                                <Text style={styles.matchText}>99% Match</Text>
                             </View>
                             <View style={styles.qualityTag}>
                                 <Text style={styles.qualityText}>4K ULTRA HD</Text>
@@ -303,7 +303,7 @@ export const MovieDetailScreen = ({ navigation, route }) => {
 
                         <View style={styles.serverInfoPill}>
                             <Server color="#FF2442" size={15} />
-                            <Text style={styles.serverInfoText}>Vyla SDK Primary • Auto-Failover</Text>
+                            <Text style={styles.serverInfoText}>Multi-Server • Auto-Failover</Text>
                         </View>
                     </View>
                 </View>

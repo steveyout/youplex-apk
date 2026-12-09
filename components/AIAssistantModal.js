@@ -35,16 +35,16 @@ export const AIAssistantModal = ({ visible, onClose }) => {
     const [loading, setLoading] = useState(false);
     const [results, setResults] = useState([]);
     const [assistantResponse, setAssistantResponse] = useState(
-        "Hello! I am your AI Movie Concierge. Pick a vibe below or describe the exact plot, mood, or characters you're craving tonight."
+        "Pick a mood below or search by genre, plot, or keywords to find something to watch."
     );
 
     const executeAiSearch = async (queryToSearch, label = '') => {
         if (!queryToSearch || !queryToSearch.trim()) return;
         setLoading(true);
         if (label) {
-            setAssistantResponse(`Curating high-match movies tailored for "${label}"...`);
+            setAssistantResponse(`Finding titles for "${label}"...`);
         } else {
-            setAssistantResponse(`Analyzing your request: "${queryToSearch}"...`);
+            setAssistantResponse(`Searching for "${queryToSearch}"...`);
         }
 
         try {
@@ -76,7 +76,7 @@ export const AIAssistantModal = ({ visible, onClose }) => {
 
             setResults(formatted);
             setAssistantResponse(
-                `Found ${formatted.length} titles perfectly matching your vibe. Here are the top AI recommendations:`
+                `Found ${formatted.length} titles matching your search:`
             );
         } catch (error) {
             console.warn('AI search error:', error);
@@ -121,8 +121,8 @@ export const AIAssistantModal = ({ visible, onClose }) => {
                                 <Sparkles color="#FF2442" size={20} />
                             </View>
                             <View>
-                                <Text style={styles.headerTitle}>AI Movie Assistant</Text>
-                                <Text style={styles.headerSubtitle}>Powered by Semantic Recommendation Engine</Text>
+                                <Text style={styles.headerTitle}>Movie Finder</Text>
+                                <Text style={styles.headerSubtitle}>Browse by mood, genre, or keywords</Text>
                             </View>
                         </View>
                         <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -195,7 +195,7 @@ export const AIAssistantModal = ({ visible, onClose }) => {
                         {loading ? (
                             <View style={styles.loadingBox}>
                                 <ActivityIndicator size="large" color="#FF2442" />
-                                <Text style={styles.loadingText}>AI is scanning deep metadata & vibes...</Text>
+                                <Text style={styles.loadingText}>Finding matching titles...</Text>
                             </View>
                         ) : (
                             <ScrollView

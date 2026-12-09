@@ -105,7 +105,7 @@ export const SettingsScreen = () => {
                     </View>
                 </View>
 
-                {/* SECTION 2: STREAMING & VYLA ENGINE */}
+                {/* SECTION 2: STREAMING & YOUPLEX API ENGINE */}
                 <View style={styles.section}>
                     <Text style={styles.sectionLabel}>STREAMING & RESOLVERS</Text>
                     <View style={styles.card}>
@@ -116,9 +116,9 @@ export const SettingsScreen = () => {
                                     <Zap size={18} color="#FF2442" />
                                 </View>
                                 <View>
-                                    <Text style={styles.rowTitle}>Auto-Failover with Vyla SDK</Text>
+                                    <Text style={styles.rowTitle}>Auto-Failover Engine</Text>
                                     <Text style={styles.rowDesc}>
-                                        Auto-switches to Vyla SDK fallback when stream fails
+                                        Automatically switches servers if playback fails
                                     </Text>
                                 </View>
                             </View>
@@ -146,7 +146,7 @@ export const SettingsScreen = () => {
                                     <Text style={styles.rowTitle}>Primary Stream Provider</Text>
                                     <Text style={styles.rowDesc}>
                                         {ALL_PLAYBACK_SOURCES.find((s) => s.id === selectedProvider)?.label ||
-                                            'Horizon Play (Ultra Fast)'}
+                                            '⚡ Auto (Fastest Server)'}
                                     </Text>
                                 </View>
                             </View>
@@ -180,7 +180,7 @@ export const SettingsScreen = () => {
                                                 >
                                                     {prov.label}
                                                 </Text>
-                                                {prov.isVylaPrimary ? (<Text style={styles.vylaBadge}>Vyla SDK Primary Source</Text>) : (<Text style={[styles.vylaBadge, { color: '#98A2B3' }]}>Secondary Fallback Source</Text>)}
+                                                {prov.isPrimary ? (<Text style={styles.primaryBadge}>Primary Source</Text>) : (<Text style={[styles.primaryBadge, { color: '#98A2B3' }]}>Backup Source</Text>)}
                                             </View>
                                             {isChosen && <Check size={16} color="#FF2442" />}
                                         </Pressable>
@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontWeight: '600',
     },
-    vylaBadge: {
+    primaryBadge: {
         color: '#FF2442',
         fontSize: 10,
         fontWeight: '700',

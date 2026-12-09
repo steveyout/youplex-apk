@@ -137,7 +137,7 @@ export const SearchScreen = () => {
                     <Text style={styles.emptyTitle}>
                         {searchQuery.length > 0
                             ? `No results found for "${searchQuery}"`
-                            : 'AI Cinematic Discovery'}
+                            : 'Discover Movies & Shows'}
                     </Text>
                     <Text style={styles.emptySubtitle}>
                         Search across millions of movies, TV shows, actors, or explore tags below.

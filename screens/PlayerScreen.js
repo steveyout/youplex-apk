@@ -58,8 +58,10 @@ function formatDuration(seconds) {
     return `${pad(mins)}:${pad(secs)}`;
 }
 
+const EMPTY_ITEM = {};
+
 export const PlayerScreen = ({ route, navigation }) => {
-    const { id, type = 'movie', item = {}, season: initSeason = 1, episode: initEpisode = 1 } = route.params;
+    const { id, type = 'movie', item = EMPTY_ITEM, season: initSeason = 1, episode: initEpisode = 1 } = route.params;
 
     const insets = useSafeAreaInsets();
     const { width: winWidth, height: winHeight } = useWindowDimensions();
@@ -72,16 +74,17 @@ export const PlayerScreen = ({ route, navigation }) => {
     const [showCastModal, setShowCastModal] = useState(false);
     const [connectedCastDevice, setConnectedCastDevice] = useState(null);
 
-    // Primary Vyla SDK Engine with secondary failover
+    // Primary Youplex API Engine with secondary failover
     const [activeProvider, setActiveProvider] = useState(DEFAULT_PROVIDER_ID);
     const [activeProviderLabel, setActiveProviderLabel] = useState(getProviderFriendlyName(DEFAULT_PROVIDER_ID));
     const [triedProviders, setTriedProviders] = useState([]);
 
     // Scraped Stream Source
     const [streamSource, setStreamSource] = useState(null);
+    const [availableSources, setAvailableSources] = useState([]);
     const [subtitles, setSubtitles] = useState([]);
     const [isScraping, setIsScraping] = useState(true);
-    const [scrapeStatus, setScrapeStatus] = useState('Resolving playback stream...');
+    const [scrapeStatus, setScrapeStatus] = useState('Resolving sources...');
     const [autoSwitchNotice, setAutoSwitchNotice] = useState(null);
     const [resumeNotice, setResumeNotice] = useState(null);
 
@@ -163,10 +166,12 @@ export const PlayerScreen = ({ route, navigation }) => {
 
                 if (result.success && result.sources?.length > 0) {
                     const primary = result.sources[0];
+                    setAvailableSources(result.sources || []);
                     setStreamSource({
                         url: primary.url,
                         isM3U8: primary.isM3U8,
                         type: primary.type,
+                        quality: primary.quality || 'auto',
                         headers: primary.headers || {},
                     });
                     setSubtitles(result.subtitles || []);
@@ -177,8 +182,8 @@ export const PlayerScreen = ({ route, navigation }) => {
                     if (result.isFallback) {
                         setAutoSwitchNotice(`Failover: Playing via Secondary Server (${result.providerLabel})`);
                         setTimeout(() => setAutoSwitchNotice(null), 4500);
-                    } else if (result.isVylaPrimary) {
-                        setAutoSwitchNotice(`Connected: Vyla SDK Primary (${result.providerLabel})`);
+                    } else if (result.isPrimary) {
+                        setAutoSwitchNotice(`Connected to ${result.providerLabel}`);
                         setTimeout(() => setAutoSwitchNotice(null), 3000);
                     }
                 } else {
@@ -206,6 +211,23 @@ export const PlayerScreen = ({ route, navigation }) => {
         setTriedProviders([]);
         runScraper(provId, []);
     };
+
+    // Handle quality/source switch within the same resolved server
+    const handleSelectSource = useCallback((src, currentPos = 0) => {
+        if (!src?.url) return;
+        if (currentPos > 0) {
+            setLastKnownPosition(currentPos);
+        }
+        setStreamSource({
+            url: src.url,
+            isM3U8: src.isM3U8,
+            type: src.type,
+            quality: src.quality || 'auto',
+            headers: src.headers || {},
+        });
+        setAutoSwitchNotice(`Quality: ${src.quality || src.title || 'Auto'}`);
+        setTimeout(() => setAutoSwitchNotice(null), 3000);
+    }, []);
 
     // Auto-switch to next provider when a stream breaks or fails
     const handleAutoSwitchNext = useCallback(() => {
@@ -272,7 +294,6 @@ export const PlayerScreen = ({ route, navigation }) => {
     // Save playback progress continuously and on pause
     const handleProgressUpdate = useCallback(
         ({ position, duration }) => {
-            setLastKnownPosition(position);
             if (position > 5) {
                 saveToHistory({
                     id,
@@ -366,7 +387,7 @@ export const PlayerScreen = ({ route, navigation }) => {
                         styles.toastNotice,
                         !isLandscape
                             ? { top: portraitPlayerHeight + 10 }
-                            : { top: 72 },
+                            : { top: 22 },
                     ]}
                     pointerEvents="none"
                 >
@@ -376,13 +397,13 @@ export const PlayerScreen = ({ route, navigation }) => {
             )}
 
             {/* --- RESUME PLAYBACK NOTICE --- */}
-            {Boolean(resumeNotice) && (
+            {Boolean(resumeNotice) && !(isLandscape && isScraping) && (
                 <View
                     style={[
                         styles.toastNotice,
                         !isLandscape
                             ? { top: portraitPlayerHeight + (autoSwitchNotice ? 48 : 10) }
-                            : { top: autoSwitchNotice ? 116 : 72 },
+                            : { top: autoSwitchNotice ? 68 : 22 },
                     ]}
                     pointerEvents="none"
                 >
@@ -396,21 +417,65 @@ export const PlayerScreen = ({ route, navigation }) => {
                 <>
                     {/* Full screen loader if scraping */}
                     {isScraping && (
-                        <View style={styles.loadingScreen}>
-                            <ActivityIndicator size={isTV ? 64 : 48} color="#FF2442" />
-                            <Text style={styles.loadingTitle}>Connecting to {activeProviderLabel}...</Text>
-                            <Text style={styles.loadingStatus}>{scrapeStatus}</Text>
+                        <View style={[styles.loadingScreen, { minHeight: winHeight }]}>
+                            {isTV && (item?.backdrop_path || item?.poster_path) ? (
+                                <Image
+                                    source={{
+                                        uri: `https://image.tmdb.org/t/p/w1280${item.backdrop_path || item.poster_path}`,
+                                    }}
+                                    style={styles.tvLoaderBackdrop}
+                                    resizeMode="cover"
+                                />
+                            ) : null}
+                            {isTV && (
+                                <LinearGradient
+                                    colors={['rgba(8, 9, 12, 0.78)', 'rgba(8, 9, 12, 0.92)', '#08090C']}
+                                    style={StyleSheet.absoluteFillObject}
+                                />
+                            )}
 
-                            <View style={styles.actionRow}>
-                                <Pressable style={styles.cancelBtn} onPress={() => navigation.goBack()}>
-                                    <ArrowLeft color="#FFFFFF" size={16} />
-                                    <Text style={styles.cancelBtnText}>Back</Text>
-                                </Pressable>
+                            <View style={isTV ? styles.tvLoaderCard : styles.mobileLoaderInner}>
+                                <ActivityIndicator size={isTV ? 54 : 48} color="#FF2442" />
+                                {isTV && (
+                                    <>
+                                        <Text style={styles.tvLoaderMovieTitle} numberOfLines={1}>
+                                            {title}
+                                        </Text>
+                                        {Boolean(subtitleString) && (
+                                            <Text style={styles.tvLoaderMeta}>{subtitleString}</Text>
+                                        )}
+                                    </>
+                                )}
+                                <Text style={styles.loadingTitle}>
+                                    Connecting to {activeProviderLabel}...
+                                </Text>
+                                <Text style={styles.loadingStatus}>{scrapeStatus}</Text>
 
-                                <Pressable style={styles.retryBtn} onPress={handleAutoSwitchNext}>
-                                    <RefreshCw color="#FFFFFF" size={16} />
-                                    <Text style={styles.retryBtnText}>Skip to Next Provider</Text>
-                                </Pressable>
+                                <View style={styles.actionRow}>
+                                    <Pressable
+                                        focusable={true}
+                                        style={({ focused }) => [
+                                            styles.cancelBtn,
+                                            focused && styles.tvLoaderBtnFocused,
+                                        ]}
+                                        onPress={() => navigation.goBack()}
+                                    >
+                                        <ArrowLeft color="#FFFFFF" size={16} />
+                                        <Text style={styles.cancelBtnText}>Back</Text>
+                                    </Pressable>
+
+                                    <Pressable
+                                        focusable={true}
+                                        style={({ focused }) => [
+                                            styles.retryBtn,
+                                            focused && styles.tvLoaderBtnFocused,
+                                        ]}
+                                        onPress={handleAutoSwitchNext}
+                                    >
+                                        <RefreshCw color="#FFFFFF" size={16} />
+                                        <Text style={styles.retryBtnText}>Skip to Next Provider</Text>
+                                    </Pressable>
+                                </View>
                             </View>
                         </View>
                     )}
@@ -419,8 +484,14 @@ export const PlayerScreen = ({ route, navigation }) => {
                     {!isScraping && streamSource && (
                         <View style={StyleSheet.absoluteFill}>
                             <MaterialNativePlayer
+                                key={streamSource.url}
                                 streamUrl={streamSource.url}
                                 streamHeaders={streamSource.headers}
+                                streamType={streamSource.type}
+                                isM3U8={streamSource.isM3U8}
+                                availableSources={availableSources}
+                                activeQuality={streamSource.quality || 'auto'}
+                                onSelectSource={handleSelectSource}
                                 subtitles={subtitles}
                                 activeProvider={activeProvider}
                                 activeProviderLabel={activeProviderLabel}
@@ -458,7 +529,7 @@ export const PlayerScreen = ({ route, navigation }) => {
                         <View style={styles.errorScreen}>
                             <Text style={styles.errorTitle}>Stream Resolution Failed</Text>
                             <Text style={styles.errorSubtitle}>
-                                None of the Vyla primary or failover providers returned an active direct stream.
+                                No playable sources found for this title.
                             </Text>
                             <Pressable
                                 style={styles.retryMainBtn}
@@ -531,8 +602,14 @@ export const PlayerScreen = ({ route, navigation }) => {
                             </View>
                         ) : streamSource ? (
                             <MaterialNativePlayer
+                                key={streamSource.url}
                                 streamUrl={streamSource.url}
                                 streamHeaders={streamSource.headers}
+                                streamType={streamSource.type}
+                                isM3U8={streamSource.isM3U8}
+                                availableSources={availableSources}
+                                activeQuality={streamSource.quality || 'auto'}
+                                onSelectSource={handleSelectSource}
                                 subtitles={subtitles}
                                 activeProvider={activeProvider}
                                 activeProviderLabel={activeProviderLabel}
@@ -1159,18 +1236,68 @@ const styles = StyleSheet.create({
         lineHeight: 19,
     },
     loadingScreen: {
-        ...StyleSheet.absoluteFillObject,
+        flex: 1,
+        width: '100%',
+        height: '100%',
         backgroundColor: '#08090C',
         justifyContent: 'center',
         alignItems: 'center',
         paddingHorizontal: 30,
-        zIndex: 50,
+        position: 'relative',
+    },
+    tvLoaderBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        opacity: 0.28,
+    },
+    tvLoaderCard: {
+        width: '82%',
+        maxWidth: 440,
+        backgroundColor: 'rgba(18, 22, 31, 0.84)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.16)',
+        borderRadius: 24,
+        paddingVertical: 24,
+        paddingHorizontal: 24,
+        alignItems: 'center',
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 12 },
+        shadowOpacity: 0.55,
+        shadowRadius: 24,
+        elevation: 16,
+    },
+    mobileLoaderInner: {
+        alignItems: 'center',
+        width: '100%',
+    },
+    tvLoaderMovieTitle: {
+        color: '#FFFFFF',
+        fontSize: 22,
+        fontWeight: '900',
+        marginTop: 16,
+        letterSpacing: 0.3,
+        textAlign: 'center',
+    },
+    tvLoaderMeta: {
+        color: '#98A2B3',
+        fontSize: 13,
+        fontWeight: '600',
+        marginTop: 4,
+    },
+    tvLoaderBtnFocused: {
+        borderColor: '#FFFFFF',
+        borderWidth: 2,
+        transform: [{ scale: 1.05 }],
+        shadowColor: '#FF2442',
+        shadowOffset: { width: 0, height: 0 },
+        shadowOpacity: 0.85,
+        shadowRadius: 10,
+        elevation: 8,
     },
     loadingTitle: {
         color: '#FFFFFF',
         fontSize: 18,
         fontWeight: '800',
-        marginTop: 20,
+        marginTop: 18,
         letterSpacing: 0.3,
         textAlign: 'center',
     },

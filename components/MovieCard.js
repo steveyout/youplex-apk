@@ -42,8 +42,8 @@ export const MovieCard = ({ item, isGrid, rank, showMatch = false, customWidth }
                 styles.card,
                 {
                     width: rank ? cardWidth + (isTV ? 28 : 34) : cardWidth,
-                    marginRight: isGrid ? (isTV ? 16 : 8) : 12,
-                    transform: [{ scale: isFocused ? 1.08 : 1.0 }],
+                    marginRight: isGrid ? (isTV ? 16 : 8) : (isTV ? 16 : 12),
+                    transform: [{ scale: isFocused ? (isTV ? 1.05 : 1.08) : 1.0 }],
                     zIndex: isFocused ? 10 : 1,
                 },
                 pressed && !isTV && { opacity: 0.8 },

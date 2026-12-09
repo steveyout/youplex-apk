@@ -124,8 +124,13 @@ export const MoviesScreen = () => {
                 data={data}
                 keyExtractor={(item) => `movie-${item.id}`}
                 renderItem={({ item }) => <MovieCard item={item} />}
-                contentContainerStyle={{ paddingLeft: isTV ? 28 : 20 }}
-                removeClippedSubviews={Platform.OS === 'android'}
+                contentContainerStyle={{
+                    paddingLeft: isTV ? 32 : 20,
+                    paddingRight: isTV ? 32 : 18,
+                    paddingVertical: isTV ? 14 : 0,
+                }}
+                style={isTV ? { overflow: 'visible' } : undefined}
+                removeClippedSubviews={!isTV && Platform.OS === 'android'}
             />
         </View>
     );

@@ -38,12 +38,18 @@ import {
     Unlock,
     Clock,
     Sparkles,
+    Volume2,
+    VolumeX,
+    SlidersHorizontal,
 } from 'lucide-react-native';
 import { fetchAndParseVtt } from '../../services/providerService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isTV } from '../../utils/device';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+const CHROME_UA =
+    'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36';
 
 const SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -64,6 +70,11 @@ function formatTime(seconds) {
 export const MaterialNativePlayer = ({
     streamUrl,
     streamHeaders = {},
+    streamType = null,
+    isM3U8 = false,
+    availableSources = [],
+    activeQuality = 'auto',
+    onSelectSource,
     subtitles = [],
     activeProvider = '',
     activeProviderLabel = 'Provider',
@@ -104,8 +115,37 @@ export const MaterialNativePlayer = ({
     const [duration, setDuration] = useState(0);
     const [isBuffering, setIsBuffering] = useState(true);
     const [hasPlaybackError, setHasPlaybackError] = useState(false);
+    const isBufferingRef = useRef(true);
+    const hasPlaybackErrorRef = useRef(false);
+    const hasAppliedInitialSeekRef = useRef(false);
+    const isScrubbingRef = useRef(false);
+    const durationRef = useRef(0);
+    const initialPositionRef = useRef(initialPosition);
+    const isMutedRef = useRef(false);
+    const volumeRef = useRef(1.0);
+    const onProgressUpdateRef = useRef(onProgressUpdate);
+    const onAutoSwitchNextRef = useRef(onAutoSwitchNext);
+
+    initialPositionRef.current = initialPosition;
+    onProgressUpdateRef.current = onProgressUpdate;
+    onAutoSwitchNextRef.current = onAutoSwitchNext;
+
+    const updateBuffering = useCallback((val) => {
+        isBufferingRef.current = val;
+        setIsBuffering(val);
+    }, []);
+
+    const updatePlaybackError = useCallback((val) => {
+        hasPlaybackErrorRef.current = val;
+        setHasPlaybackError(val);
+    }, []);
     const [currentSpeed, setCurrentSpeed] = useState(1.0);
     const [contentFit, setContentFit] = useState(isLandscape ? 'contain' : 'cover');
+    const [isMuted, setIsMuted] = useState(false);
+    const [volume, setVolume] = useState(1.0);
+    const [audioTracks, setAudioTracks] = useState([]);
+    const [activeAudioTrack, setActiveAudioTrack] = useState(null);
+    const [videoTracks, setVideoTracks] = useState([]);
 
     useEffect(() => {
         setContentFit(isLandscape ? 'contain' : 'cover');
@@ -117,6 +157,7 @@ export const MaterialNativePlayer = ({
 
     // Modals
     const [showProviderModal, setShowProviderModal] = useState(false);
+    const [showQualityModal, setShowQualityModal] = useState(false);
     const [showSubtitleModal, setShowSubtitleModal] = useState(false);
     const [showSpeedModal, setShowSpeedModal] = useState(false);
     const [showEpisodesModal, setShowEpisodesModal] = useState(false);
@@ -127,7 +168,17 @@ export const MaterialNativePlayer = ({
     // Subtitles
     const [selectedSubtitleId, setSelectedSubtitleId] = useState(null);
     const [parsedCues, setParsedCues] = useState([]);
-    const [activeCueText, setActiveCueText] = useState('');
+
+    const activeCueText = useMemo(() => {
+        if (!parsedCues || parsedCues.length === 0) return '';
+        const activeCue = parsedCues.find(
+            (c) => currentTime >= c.start && currentTime <= c.end
+        );
+        return activeCue ? activeCue.text : '';
+    }, [currentTime, parsedCues]);
+
+    const currentTimeRef = useRef(0);
+    const lastProgressSentRef = useRef(0);
 
     // Scrubber Dragging
     const [isScrubbing, setIsScrubbing] = useState(false);
@@ -141,12 +192,22 @@ export const MaterialNativePlayer = ({
     // --- VIDEO PLAYER INSTANCE ---
     const videoSource = useMemo(() => {
         if (!streamUrl) return null;
+        let decoded = streamUrl;
+        try {
+            decoded = decodeURIComponent(streamUrl);
+        } catch {}
+
+        const isHls = Boolean(isM3U8) || streamType === 'hls' || decoded.includes('.m3u8');
+        const isDash = streamType === 'dash' || decoded.includes('.mpd');
+        const contentType = isHls ? 'hls' : isDash ? 'dash' : 'progressive';
+
         const isProxy = streamUrl.includes('youplex.site') || streamUrl.includes('/proxy');
         if (isProxy) {
             return {
                 uri: streamUrl,
+                contentType,
                 headers: {
-                    'User-Agent': 'ExoPlayer',
+                    'User-Agent': CHROME_UA,
                     Origin: 'https://youplex.site',
                     Referer: 'https://youplex.site/',
                 },
@@ -154,20 +215,23 @@ export const MaterialNativePlayer = ({
         }
         return {
             uri: streamUrl,
+            contentType,
             headers: {
-                'User-Agent': 'ExoPlayer',
+                'User-Agent': CHROME_UA,
                 ...(streamHeaders || {}),
             },
         };
-    }, [streamUrl, streamHeaders]);
+    }, [streamUrl, streamHeaders, streamType, isM3U8]);
 
     const player = useVideoPlayer(videoSource, (p) => {
         p.loop = false;
         p.timeUpdateEventInterval = 0.5;
         p.preservesPitch = true;
-        if (initialPosition > 0) {
-            p.currentTime = initialPosition;
-        }
+        p.muted = false;
+        p.volume = 1.0;
+        try {
+            p.audioMixingMode = 'doNotMix';
+        } catch {}
         p.play();
     });
 
@@ -218,7 +282,7 @@ export const MaterialNativePlayer = ({
         toggleControls();
     };
 
-    // Active polling interval to guarantee accurate timer and buffer dismissal on Android
+    // Active polling fallback (throttled) to guarantee accurate timer and buffer dismissal on Android
     useEffect(() => {
         if (!player) return;
 
@@ -228,18 +292,29 @@ export const MaterialNativePlayer = ({
                 const dur = player.duration || 0;
                 const playing = player.playing;
 
-                if (!isScrubbing && cur > 0) {
+                if (!isScrubbingRef.current && cur > 0 && Math.abs(cur - currentTimeRef.current) >= 0.45) {
+                    currentTimeRef.current = cur;
                     setCurrentTime(cur);
                 }
-                if (dur > 0 && dur !== duration) {
+                if (dur > 0 && Math.abs(dur - durationRef.current) >= 0.5) {
+                    durationRef.current = dur;
                     setDuration(dur);
                 }
                 if (playing || cur > 0) {
-                    setIsBuffering(false);
-                    setHasPlaybackError(false);
+                    if (isBufferingRef.current) updateBuffering(false);
+                    if (hasPlaybackErrorRef.current) updatePlaybackError(false);
+                    if (bufferWatchdogRef.current) {
+                        clearTimeout(bufferWatchdogRef.current);
+                        bufferWatchdogRef.current = null;
+                    }
+                    if (autoSwitchTimeoutRef.current) {
+                        clearTimeout(autoSwitchTimeoutRef.current);
+                        autoSwitchTimeoutRef.current = null;
+                    }
                 }
-                if (cur > 0) {
-                    onProgressUpdate?.({ position: cur, duration: dur });
+                if (cur > 0 && Math.abs(cur - lastProgressSentRef.current) >= 3) {
+                    lastProgressSentRef.current = cur;
+                    onProgressUpdateRef.current?.({ position: cur, duration: dur });
                 }
             } catch (e) {
                 // Ignore player access exceptions during unmount
@@ -247,27 +322,28 @@ export const MaterialNativePlayer = ({
         }, 500);
 
         return () => clearInterval(interval);
-    }, [player, isScrubbing, duration, onProgressUpdate]);
+    }, [player, updateBuffering, updatePlaybackError]);
 
     // Reset state & failover watchdog on streamUrl change
     useEffect(() => {
-        setHasPlaybackError(false);
-        setIsBuffering(true);
+        hasAppliedInitialSeekRef.current = false;
+        updatePlaybackError(false);
+        updateBuffering(true);
         if (autoSwitchTimeoutRef.current) clearTimeout(autoSwitchTimeoutRef.current);
         if (bufferWatchdogRef.current) clearTimeout(bufferWatchdogRef.current);
 
         bufferWatchdogRef.current = setTimeout(() => {
-            if (isBuffering && !hasPlaybackError) {
-                console.warn('Stream stall detected (>8s), failover triggered');
-                setHasPlaybackError(true);
-                onAutoSwitchNext?.();
+            if (isBufferingRef.current && !hasPlaybackErrorRef.current) {
+                console.warn('Stream stall detected (>18s), failover triggered');
+                updatePlaybackError(true);
+                onAutoSwitchNextRef.current?.();
             }
-        }, 8000);
+        }, 18000);
 
         return () => {
             if (bufferWatchdogRef.current) clearTimeout(bufferWatchdogRef.current);
         };
-    }, [streamUrl]);
+    }, [streamUrl, updateBuffering, updatePlaybackError]);
 
     // Handle Player Events & Progress Reporting
     useEffect(() => {
@@ -275,18 +351,31 @@ export const MaterialNativePlayer = ({
 
         const timeSub = player.addListener('timeUpdate', (event) => {
             const time = event.currentTime || 0;
-            if (!isScrubbing) {
+            if (!isScrubbingRef.current && Math.abs(time - currentTimeRef.current) >= 0.45) {
+                currentTimeRef.current = time;
                 setCurrentTime(time);
             }
             const dur = player.duration || 0;
-            if (dur > 0 && dur !== duration) {
+            if (dur > 0 && Math.abs(dur - durationRef.current) >= 0.5) {
+                durationRef.current = dur;
                 setDuration(dur);
             }
             if (time > 0) {
-                setIsBuffering(false);
-                setHasPlaybackError(false);
+                if (isBufferingRef.current) updateBuffering(false);
+                if (hasPlaybackErrorRef.current) updatePlaybackError(false);
+                if (bufferWatchdogRef.current) {
+                    clearTimeout(bufferWatchdogRef.current);
+                    bufferWatchdogRef.current = null;
+                }
+                if (autoSwitchTimeoutRef.current) {
+                    clearTimeout(autoSwitchTimeoutRef.current);
+                    autoSwitchTimeoutRef.current = null;
+                }
             }
-            onProgressUpdate?.({ position: time, duration: dur });
+            if (time > 0 && Math.abs(time - lastProgressSentRef.current) >= 3) {
+                lastProgressSentRef.current = time;
+                onProgressUpdateRef.current?.({ position: time, duration: dur });
+            }
         });
 
         const statusSub = player.addListener('statusChange', (payload) => {
@@ -294,19 +383,39 @@ export const MaterialNativePlayer = ({
             const playerErr = payload?.error || player?.error;
 
             if (rawStatus === 'loading') {
-                setIsBuffering(true);
+                updateBuffering(true);
             } else if (rawStatus === 'readyToPlay') {
-                setIsBuffering(false);
-                setHasPlaybackError(false);
+                updateBuffering(false);
+                updatePlaybackError(false);
                 if (autoSwitchTimeoutRef.current) clearTimeout(autoSwitchTimeoutRef.current);
                 if (bufferWatchdogRef.current) clearTimeout(bufferWatchdogRef.current);
+                try {
+                    player.muted = isMutedRef.current;
+                    if (!isMutedRef.current) {
+                        player.volume = volumeRef.current > 0 ? volumeRef.current : 1.0;
+                    }
+                    if (Array.isArray(player.availableAudioTracks)) {
+                        setAudioTracks(player.availableAudioTracks);
+                    }
+                    setActiveAudioTrack(player.audioTrack || null);
+                    if (Array.isArray(player.availableVideoTracks)) {
+                        setVideoTracks(player.availableVideoTracks);
+                    }
+                } catch {}
+                if (initialPositionRef.current > 0 && !hasAppliedInitialSeekRef.current) {
+                    hasAppliedInitialSeekRef.current = true;
+                    try {
+                        player.currentTime = initialPositionRef.current;
+                    } catch {}
+                }
             } else if (rawStatus === 'error' || Boolean(playerErr)) {
-                setIsBuffering(false);
-                setHasPlaybackError(true);
+                console.warn('ExoPlayer playback error:', playerErr);
+                updateBuffering(false);
+                updatePlaybackError(true);
                 if (bufferWatchdogRef.current) clearTimeout(bufferWatchdogRef.current);
                 if (autoSwitchTimeoutRef.current) clearTimeout(autoSwitchTimeoutRef.current);
                 autoSwitchTimeoutRef.current = setTimeout(() => {
-                    onAutoSwitchNext?.();
+                    onAutoSwitchNextRef.current?.();
                 }, 1500);
             }
         });
@@ -315,10 +424,40 @@ export const MaterialNativePlayer = ({
             const isPlayingNow = typeof payload === 'boolean' ? payload : Boolean(payload?.isPlaying);
             setIsPlaying(isPlayingNow);
             if (isPlayingNow) {
-                setIsBuffering(false);
-                setHasPlaybackError(false);
+                updateBuffering(false);
+                updatePlaybackError(false);
                 if (autoSwitchTimeoutRef.current) clearTimeout(autoSwitchTimeoutRef.current);
                 if (bufferWatchdogRef.current) clearTimeout(bufferWatchdogRef.current);
+            }
+        });
+
+        const availAudioSub = player.addListener('availableAudioTracksChange', (payload) => {
+            if (Array.isArray(payload?.availableAudioTracks)) {
+                setAudioTracks(payload.availableAudioTracks);
+            }
+        });
+
+        const audioTrackSub = player.addListener('audioTrackChange', (payload) => {
+            setActiveAudioTrack(payload?.audioTrack || null);
+        });
+
+        const availVideoSub = player.addListener('availableVideoTracksChange', (payload) => {
+            if (Array.isArray(payload?.availableVideoTracks)) {
+                setVideoTracks(payload.availableVideoTracks);
+            }
+        });
+
+        const mutedSub = player.addListener('mutedChange', (payload) => {
+            if (typeof payload?.muted === 'boolean') {
+                isMutedRef.current = payload.muted;
+                setIsMuted(payload.muted);
+            }
+        });
+
+        const volumeSub = player.addListener('volumeChange', (payload) => {
+            if (typeof payload?.volume === 'number') {
+                volumeRef.current = payload.volume;
+                setVolume(payload.volume);
             }
         });
 
@@ -326,28 +465,20 @@ export const MaterialNativePlayer = ({
             timeSub?.remove?.();
             statusSub?.remove?.();
             playingSub?.remove?.();
+            availAudioSub?.remove?.();
+            audioTrackSub?.remove?.();
+            availVideoSub?.remove?.();
+            mutedSub?.remove?.();
+            volumeSub?.remove?.();
             if (autoSwitchTimeoutRef.current) clearTimeout(autoSwitchTimeoutRef.current);
         };
-    }, [player, isScrubbing, duration, onProgressUpdate, onAutoSwitchNext]);
-
-    // Track Subtitles based on currentTime
-    useEffect(() => {
-        if (!parsedCues || parsedCues.length === 0) {
-            setActiveCueText('');
-            return;
-        }
-        const activeCue = parsedCues.find(
-            (c) => currentTime >= c.start && currentTime <= c.end
-        );
-        setActiveCueText(activeCue ? activeCue.text : '');
-    }, [currentTime, parsedCues]);
+    }, [player, updateBuffering, updatePlaybackError]);
 
     // Load Subtitle VTT when track is selected
     const handleSelectSubtitle = async (sub) => {
         if (!sub) {
             setSelectedSubtitleId(null);
             setParsedCues([]);
-            setActiveCueText('');
             setShowSubtitleModal(false);
             return;
         }
@@ -412,6 +543,52 @@ export const MaterialNativePlayer = ({
         resetControlsTimer();
     };
 
+    // Toggle Mute
+    const handleToggleMute = () => {
+        const nextMuted = !isMuted;
+        isMutedRef.current = nextMuted;
+        setIsMuted(nextMuted);
+        if (player) {
+            try {
+                player.muted = nextMuted;
+                if (!nextMuted && (player.volume === 0 || volume === 0)) {
+                    player.volume = 1.0;
+                    volumeRef.current = 1.0;
+                    setVolume(1.0);
+                }
+            } catch {}
+        }
+        resetControlsTimer();
+    };
+
+    // Set Volume Level (0..1)
+    const handleSetVolume = (val) => {
+        const clamped = Math.max(0, Math.min(1, val));
+        const shouldMute = clamped === 0;
+        volumeRef.current = clamped;
+        isMutedRef.current = shouldMute;
+        setVolume(clamped);
+        setIsMuted(shouldMute);
+        if (player) {
+            try {
+                player.volume = clamped;
+                player.muted = shouldMute;
+            } catch {}
+        }
+        resetControlsTimer();
+    };
+
+    // Select Audio Track
+    const handleSelectAudioTrack = (track) => {
+        setActiveAudioTrack(track);
+        if (player) {
+            try {
+                player.audioTrack = track;
+            } catch {}
+        }
+        resetControlsTimer();
+    };
+
     // Scrubber PanResponder
     const panResponder = useMemo(
         () =>
@@ -419,6 +596,7 @@ export const MaterialNativePlayer = ({
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
                 onPanResponderGrant: (evt) => {
+                    isScrubbingRef.current = true;
                     setIsScrubbing(true);
                     if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
                     const touchX = evt.nativeEvent.locationX;
@@ -437,6 +615,7 @@ export const MaterialNativePlayer = ({
                         player.currentTime = scrubPosition;
                         setCurrentTime(scrubPosition);
                     }
+                    isScrubbingRef.current = false;
                     setIsScrubbing(false);
                     resetControlsTimer();
                 },
@@ -771,6 +950,49 @@ export const MaterialNativePlayer = ({
 
                             {/* Action Buttons */}
                             <View style={styles.bottomActions}>
+                                {/* Volume / Mute Button */}
+                                <Pressable
+                                    focusable={true}
+                                    onPress={handleToggleMute}
+                                    style={({ focused }) => [
+                                        styles.bottomBtn,
+                                        isMuted && styles.bottomBtnActive,
+                                        focused && styles.tvFocusBorder,
+                                    ]}
+                                >
+                                    {isMuted ? (
+                                        <VolumeX color="#FF2442" size={isTV ? 20 : 16} />
+                                    ) : (
+                                        <Volume2 color="#FFFFFF" size={isTV ? 20 : 16} />
+                                    )}
+                                    <Text
+                                        style={[
+                                            styles.bottomBtnText,
+                                            isMuted && styles.bottomBtnTextActive,
+                                        ]}
+                                    >
+                                        {isMuted ? 'Muted' : `${Math.round(volume * 100)}%`}
+                                    </Text>
+                                </Pressable>
+
+                                {/* Quality Selector Button */}
+                                <Pressable
+                                    focusable={true}
+                                    onPress={() => {
+                                        setShowQualityModal(true);
+                                        if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
+                                    }}
+                                    style={({ focused }) => [
+                                        styles.bottomBtn,
+                                        focused && styles.tvFocusBorder,
+                                    ]}
+                                >
+                                    <SlidersHorizontal color="#FFFFFF" size={isTV ? 19 : 15} />
+                                    <Text style={styles.bottomBtnText}>
+                                        {activeQuality ? String(activeQuality).toUpperCase() : 'AUTO'}
+                                    </Text>
+                                </Pressable>
+
                                 {/* CC Subtitles Button */}
                                 <Pressable
                                     focusable={true}
@@ -813,6 +1035,33 @@ export const MaterialNativePlayer = ({
                                     <Gauge color="#FFFFFF" size={isTV ? 20 : 16} />
                                     <Text style={styles.bottomBtnText}>{currentSpeed}x</Text>
                                 </Pressable>
+
+                                {/* Aspect Fit Toggle (TV) */}
+                                {isTV && (
+                                    <Pressable
+                                        focusable={true}
+                                        onPress={handleFitToggle}
+                                        style={({ focused }) => [
+                                            styles.bottomBtn,
+                                            contentFit === 'cover' && styles.bottomBtnActive,
+                                            focused && styles.tvFocusBorder,
+                                        ]}
+                                    >
+                                        {contentFit === 'cover' ? (
+                                            <Minimize color="#FF2442" size={18} />
+                                        ) : (
+                                            <Maximize color="#FFFFFF" size={18} />
+                                        )}
+                                        <Text
+                                            style={[
+                                                styles.bottomBtnText,
+                                                contentFit === 'cover' && styles.bottomBtnTextActive,
+                                            ]}
+                                        >
+                                            {contentFit === 'cover' ? 'Fill' : 'Fit'}
+                                        </Text>
+                                    </Pressable>
+                                )}
 
                                 {/* Continue Watching Quick Drawer Button (in Landscape) */}
                                 {isLandscape && continueWatching?.length > 0 && (
@@ -920,7 +1169,7 @@ export const MaterialNativePlayer = ({
                             </Pressable>
                         </View>
                         <Text style={styles.sheetSubtitle}>
-                            Select a streaming server. Primary Vyla SDK engine provides multi-quality streams with automatic failover.
+                            Select a streaming server. Automatic failover switches servers if one is unavailable.
                         </Text>
 
                         <ScrollView style={styles.modalScroll}>
@@ -956,9 +1205,9 @@ export const MaterialNativePlayer = ({
                                                 >
                                                     {prov.label}
                                                 </Text>
-                                                {prov.isVylaPrimary ? (
+                                                {prov.isPrimary ? (
                                                     <Text style={{ color: '#FF2442', fontSize: 10, fontWeight: '700', marginTop: 2, letterSpacing: 0.5 }}>
-                                                        VYLA SDK PRIMARY
+                                                        PRIMARY SERVER
                                                     </Text>
                                                 ) : (
                                                     <Text style={{ color: '#98A2B3', fontSize: 10, fontWeight: '500', marginTop: 2, letterSpacing: 0.5 }}>
@@ -976,7 +1225,115 @@ export const MaterialNativePlayer = ({
                 </Pressable>
             </Modal>
 
-            {/* --- SUBTITLES MODAL --- */}
+            {/* --- QUALITY SELECTOR MODAL --- */}
+            <Modal
+                transparent
+                visible={showQualityModal}
+                animationType="fade"
+                onRequestClose={() => setShowQualityModal(false)}
+            >
+                <Pressable
+                    style={styles.modalBackdrop}
+                    onPress={() => setShowQualityModal(false)}
+                >
+                    <Pressable style={styles.sheetContainer} onPress={(e) => e.stopPropagation()}>
+                        <View style={styles.sheetHeader}>
+                            <View style={styles.sheetTitleRow}>
+                                <SlidersHorizontal color="#FF2442" size={20} />
+                                <Text style={styles.sheetTitle}>Stream Quality</Text>
+                            </View>
+                            <Pressable
+                                focusable={true}
+                                onPress={() => setShowQualityModal(false)}
+                                style={({ focused }) => [styles.sheetCloseBtn, focused && styles.tvFocusBorder]}
+                            >
+                                <X color="#8A99A8" size={20} />
+                            </Pressable>
+                        </View>
+                        <Text style={styles.sheetSubtitle}>
+                            {availableSources?.length > 1
+                                ? 'Choose stream quality from this server. Playback resumes from your current position.'
+                                : 'Adaptive streaming automatically adjusts quality to your connection speed.'}
+                        </Text>
+
+                        <ScrollView style={styles.modalScroll}>
+                            {availableSources?.length > 0 ? (
+                                availableSources.map((src, idx) => {
+                                    const isCurrent = src.url === streamUrl;
+                                    const qualLabel = src.quality
+                                        ? String(src.quality).toUpperCase()
+                                        : 'AUTO';
+                                    const formatBadge = src.isM3U8 ? 'HLS' : (src.type || 'MP4').toUpperCase();
+                                    return (
+                                        <Pressable
+                                            key={`qual-${idx}-${src.url?.slice(-12)}`}
+                                            focusable={true}
+                                            hasTVPreferredFocus={isCurrent}
+                                            onPress={() => {
+                                                setShowQualityModal(false);
+                                                if (!isCurrent) {
+                                                    onSelectSource?.(src, currentTime);
+                                                }
+                                            }}
+                                            style={({ focused }) => [
+                                                styles.providerOption,
+                                                isCurrent && styles.providerOptionActive,
+                                                focused && styles.tvFocusBorder,
+                                            ]}
+                                        >
+                                            <View style={styles.providerOptionLeft}>
+                                                <View
+                                                    style={[
+                                                        styles.providerDot,
+                                                        isCurrent && { backgroundColor: '#FF2442' },
+                                                    ]}
+                                                />
+                                                <View style={{ flex: 1 }}>
+                                                    <Text
+                                                        style={[
+                                                            styles.providerOptionName,
+                                                            isCurrent && styles.providerOptionNameActive,
+                                                        ]}
+                                                    >
+                                                        {qualLabel} • {formatBadge}
+                                                    </Text>
+                                                    <Text style={{ color: '#98A2B3', fontSize: 11, marginTop: 2 }}>
+                                                        {src.title || activeProviderLabel}
+                                                    </Text>
+                                                </View>
+                                            </View>
+                                            {isCurrent && <Check color="#FF2442" size={18} />}
+                                        </Pressable>
+                                    );
+                                })
+                            ) : (
+                                <View style={[styles.providerOption, styles.providerOptionActive]}>
+                                    <Text style={[styles.providerOptionName, styles.providerOptionNameActive]}>
+                                        Auto (Adaptive)
+                                    </Text>
+                                    <Check color="#FF2442" size={18} />
+                                </View>
+                            )}
+
+                            {availableSources?.length <= 1 && videoTracks?.length > 0 && (
+                                <View style={{ marginTop: 12 }}>
+                                    <Text style={styles.modalSectionLabel}>ADAPTIVE HLS TRACKS</Text>
+                                    {videoTracks.map((trk, idx) => (
+                                        <View key={`vtrk-${idx}`} style={styles.providerOption}>
+                                            <Text style={styles.providerOptionName}>
+                                                {trk.size ? `${trk.size.width}x${trk.size.height}` : 'Adaptive Track'}
+                                                {trk.bitrate ? ` • ${Math.round(trk.bitrate / 1000)} kbps` : ''}
+                                            </Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+                        </ScrollView>
+                    </Pressable>
+                </Pressable>
+            </Modal>
+
+            {/* --- SUBTITLES & AUDIO MODAL --- */}
             <Modal
                 transparent
                 visible={showSubtitleModal}
@@ -994,14 +1351,91 @@ export const MaterialNativePlayer = ({
                                 <Text style={styles.sheetTitle}>Subtitles & Audio</Text>
                             </View>
                             <Pressable
+                                focusable={true}
                                 onPress={() => setShowSubtitleModal(false)}
-                                style={styles.sheetCloseBtn}
+                                style={({ focused }) => [styles.sheetCloseBtn, focused && styles.tvFocusBorder]}
                             >
                                 <X color="#8A99A8" size={20} />
                             </Pressable>
                         </View>
 
                         <ScrollView style={styles.modalScroll}>
+                            {/* Volume Row */}
+                            <Text style={styles.modalSectionLabel}>VOLUME</Text>
+                            <View style={styles.volumePillRow}>
+                                {[
+                                    { label: 'Mute', val: 0 },
+                                    { label: '25%', val: 0.25 },
+                                    { label: '50%', val: 0.5 },
+                                    { label: '75%', val: 0.75 },
+                                    { label: '100%', val: 1.0 },
+                                ].map((v) => {
+                                    const active =
+                                        (v.val === 0 && isMuted) ||
+                                        (!isMuted && Math.abs(volume - v.val) < 0.06);
+                                    return (
+                                        <Pressable
+                                            key={`vol-${v.label}`}
+                                            focusable={true}
+                                            onPress={() => handleSetVolume(v.val)}
+                                            style={({ focused }) => [
+                                                styles.volumePill,
+                                                active && styles.volumePillActive,
+                                                focused && styles.tvFocusBorder,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.volumePillText,
+                                                    active && { color: '#FFFFFF', fontWeight: '800' },
+                                                ]}
+                                            >
+                                                {v.label}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+
+                            {/* Audio Track Section */}
+                            <Text style={styles.modalSectionLabel}>AUDIO TRACK</Text>
+                            {audioTracks.length > 0 ? (
+                                audioTracks.map((trk, idx) => {
+                                    const isCurrent = activeAudioTrack?.id === trk.id;
+                                    return (
+                                        <Pressable
+                                            key={`atrk-${trk.id || idx}`}
+                                            focusable={true}
+                                            onPress={() => handleSelectAudioTrack(trk)}
+                                            style={({ focused }) => [
+                                                styles.providerOption,
+                                                isCurrent && styles.providerOptionActive,
+                                                focused && styles.tvFocusBorder,
+                                            ]}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.providerOptionName,
+                                                    isCurrent && styles.providerOptionNameActive,
+                                                ]}
+                                            >
+                                                {trk.label || trk.language || `Audio Track ${idx + 1}`}
+                                            </Text>
+                                            {isCurrent && <Check color="#FF2442" size={18} />}
+                                        </Pressable>
+                                    );
+                                })
+                            ) : (
+                                <View style={[styles.providerOption, styles.providerOptionActive]}>
+                                    <Text style={[styles.providerOptionName, styles.providerOptionNameActive]}>
+                                        Default Audio Track
+                                    </Text>
+                                    <Check color="#FF2442" size={18} />
+                                </View>
+                            )}
+
+                            {/* Subtitles Section */}
+                            <Text style={[styles.modalSectionLabel, { marginTop: 10 }]}>SUBTITLES</Text>
                             <Pressable
                                 focusable={true}
                                 onPress={() => handleSelectSubtitle(null)}
@@ -1392,6 +1826,8 @@ const styles = StyleSheet.create({
     },
     loadingContainer: {
         ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
         justifyContent: 'center',
         alignItems: 'center',
         backgroundColor: '#08090C',
@@ -1450,6 +1886,8 @@ const styles = StyleSheet.create({
     },
     bufferOverlay: {
         ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
         justifyContent: 'center',
         alignItems: 'center',
         zIndex: 15,
@@ -1471,6 +1909,8 @@ const styles = StyleSheet.create({
     },
     errorOverlay: {
         ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
         justifyContent: 'center',
         alignItems: 'center',
         zIndex: 25,
@@ -1846,6 +2286,37 @@ const styles = StyleSheet.create({
     },
     modalScroll: {
         maxHeight: 300,
+    },
+    modalSectionLabel: {
+        color: '#8A99A8',
+        fontSize: 10.5,
+        fontWeight: '800',
+        letterSpacing: 1,
+        marginBottom: 8,
+        marginTop: 4,
+    },
+    volumePillRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 14,
+        flexWrap: 'wrap',
+    },
+    volumePill: {
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 12,
+        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    volumePillActive: {
+        backgroundColor: 'rgba(255, 36, 66, 0.25)',
+        borderColor: '#FF2442',
+    },
+    volumePillText: {
+        color: '#D0D5DD',
+        fontSize: 12,
+        fontWeight: '700',
     },
     providerOption: {
         flexDirection: 'row',

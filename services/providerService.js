@@ -1,7 +1,7 @@
 /**
  * Provider Service for Youplex
- * Primary Playback Engine powered by @vyla-entertainment/sdk multi-provider scrapers.
- * Secondary Failover Engine powered by native @p-stream/providers & cloud scrapers.
+ * Primary Playback Engine powered by Youplex Cloud Scraper API (https://api.youplex.site).
+ * Secondary Failover Engine powered by native @p-stream/providers & fallback endpoints.
  * Anti-403 stream proxy header synthesis and verified enabled scrapers only.
  */
 
@@ -14,16 +14,16 @@ import {
 } from '@p-stream/providers';
 
 import {
-    resolveVylaPrimary,
-    resolveVylaFallback,
-    VYLA_PROVIDERS,
-    fetchVylaSubtitles,
-} from './vylaFallbackService';
+    resolveYouplexPrimary,
+    YOUPLEX_API_PROVIDERS,
+    fetchYouplexProviders,
+} from './youplexApiService';
+
+export { fetchYouplexProviders };
 
 const M3U8_PROXY_URL = 'https://proxy.youplex.site';
 const CORS_PROXY_URL = 'https://simple-proxy-2.youtsteve1.workers.dev';
 const YOUPLEX_SITE_SCRAPER = 'https://youplex.site/api/scrape';
-const CLOUD_SCRAPER_API = 'https://api.youplex.site/scrape';
 
 try {
     setM3U8ProxyUrl(M3U8_PROXY_URL);
@@ -84,36 +84,36 @@ function getEnabledProviders() {
 export const PSTREAM_SOURCES = getEnabledProviders();
 
 /**
- * All playback sources with Vyla SDK sources ranked as PRIMARY (Rank 100)
+ * All playback sources with Youplex API sources ranked as PRIMARY (Rank 100)
  * and @p-stream sources as SECONDARY fallback (Rank 80).
  */
 export const ALL_PLAYBACK_SOURCES = [
-    ...VYLA_PROVIDERS.map((v) => ({
+    ...YOUPLEX_API_PROVIDERS.map((v) => ({
         id: v.id,
         name: v.name,
         label: v.label,
         rank: 100,
-        mediaTypes: ['movie', 'show'],
-        isVylaPrimary: true,
+        mediaTypes: v.mediaTypes || ['movie', 'show'],
+        isPrimary: true,
     })),
     ...PSTREAM_SOURCES,
 ];
 
-// Primary default provider is Vyla VidLink Pro
-export const DEFAULT_PROVIDER_ID = 'vyla-vidlink';
+// Primary default provider is Youplex Auto (Fastest Server)
+export const DEFAULT_PROVIDER_ID = 'auto';
 
 export function listAvailableProviders() {
     return ALL_PLAYBACK_SOURCES.map((s) => ({
         id: s.id,
         name: s.name,
         label: s.label,
-        isVylaPrimary: Boolean(s.isVylaPrimary),
+        isPrimary: Boolean(s.isPrimary),
         isSecondary: Boolean(s.isSecondary),
     }));
 }
 
 export function getProviderFriendlyName(id) {
-    if (!id) return 'Vyla VidLink Pro';
+    if (!id) return 'Youplex Auto (Fastest Server)';
     const found = ALL_PLAYBACK_SOURCES.find((s) => s.id === id);
     if (found) return found.label;
 
@@ -121,7 +121,6 @@ export function getProviderFriendlyName(id) {
     if (meta) return meta.label;
 
     return String(id)
-        .replace(/^vyla-/, 'Vyla ')
         .replace(/^yp-/, '')
         .replace(/-\d+$/, '')
         .replace(/[-_]/g, ' ')
@@ -151,9 +150,11 @@ function normalizeSubtitles(subs) {
  * Prevents Cloudflare / BunkerWeb WAF on youplex.site and 3rd party CDNs from returning HTTP 403 Forbidden.
  */
 export function extractStreamHeaders(url, existingHeaders = {}) {
+    const CHROME_UA =
+        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36';
     if (!url) {
         return {
-            'User-Agent': 'ExoPlayer',
+            'User-Agent': CHROME_UA,
             'Origin': 'https://youplex.site',
             'Referer': 'https://youplex.site/',
         };
@@ -163,14 +164,14 @@ export function extractStreamHeaders(url, existingHeaders = {}) {
 
     if (isYouplexProxy) {
         return {
-            'User-Agent': 'ExoPlayer',
+            'User-Agent': CHROME_UA,
             'Origin': 'https://youplex.site',
             'Referer': 'https://youplex.site/',
         };
     }
 
     const headers = {
-        'User-Agent': existingHeaders['User-Agent'] || existingHeaders['user-agent'] || 'ExoPlayer',
+        'User-Agent': existingHeaders['User-Agent'] || existingHeaders['user-agent'] || CHROME_UA,
         ...existingHeaders,
     };
 
@@ -314,8 +315,8 @@ async function scrapeSingleSecondaryProvider({
         }
     }
 
-    // Phase 2: Cloud scraper endpoints fallback
-    const endpoints = [YOUPLEX_SITE_SCRAPER, CLOUD_SCRAPER_API];
+    // Phase 2: Site scraper endpoint fallback
+    const endpoints = [YOUPLEX_SITE_SCRAPER];
 
     for (const endpoint of endpoints) {
         try {
@@ -343,7 +344,8 @@ async function scrapeSingleSecondaryProvider({
                 signal: controller.signal,
                 headers: {
                     accept: 'application/json',
-                    'User-Agent': 'ExoPlayer',
+                    'User-Agent':
+                        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36',
                     'Origin': 'https://youplex.site',
                     'Referer': 'https://youplex.site/',
                 },
@@ -392,8 +394,8 @@ async function scrapeSingleSecondaryProvider({
 
 /**
  * Auto-switching stream scraper:
- * 1. TIER 1 (PRIMARY): @vyla-entertainment/sdk multi-provider scrapers (VidLink Pro, Vyla Core, TaroFlix, VidCore).
- * 2. TIER 2 (FALLBACK): @p-stream/providers verified scrapers & cloud scraper API cluster.
+ * 1. TIER 1 (PRIMARY): Youplex Cloud Scraper API (https://api.youplex.site) multi-provider engine.
+ * 2. TIER 2 (FALLBACK): @p-stream/providers verified scrapers & secondary endpoint.
  */
 export async function scrapeMediaWithAutoSwitch({
     id,
@@ -406,7 +408,7 @@ export async function scrapeMediaWithAutoSwitch({
     onProgress = null,
     triedProviders = [],
 }) {
-    const isPreferredSecondary = preferredProvider && !preferredProvider.startsWith('vyla-');
+    const isPreferredSecondary = Boolean(preferredProvider && preferredProvider.startsWith('yp-'));
 
     // Case A: User explicitly picked a secondary provider (@p-stream)
     if (isPreferredSecondary) {
@@ -434,48 +436,45 @@ export async function scrapeMediaWithAutoSwitch({
         }
     }
 
-    // --- PHASE 1 (PRIMARY): Vyla SDK Multi-Provider Resolver ---
+    // --- PHASE 1 (PRIMARY): Youplex API Multi-Provider Resolver ---
     onProgress?.({
         type: 'start',
-        message: 'Resolving stream from primary Vyla SDK sources...',
+        message: 'Resolving sources...',
     });
 
-    const vylaTargetKey = (preferredProvider && preferredProvider.startsWith('vyla-'))
-        ? preferredProvider
+    const primaryTargetKey = !isPreferredSecondary
+        ? (preferredProvider || DEFAULT_PROVIDER_ID)
         : DEFAULT_PROVIDER_ID;
 
-    // Filter out already tried Vyla providers if applicable
-    const availableVyla = VYLA_PROVIDERS.filter((p) => !triedProviders.includes(p.id));
+    try {
+        const primaryResult = await resolveYouplexPrimary({
+            id,
+            type,
+            title,
+            releaseYear,
+            season: Number(season) || 1,
+            episode: Number(episode) || 1,
+            preferredProvider: primaryTargetKey,
+            triedProviders,
+            onProgress,
+        });
 
-    if (availableVyla.length > 0) {
-        try {
-            const vylaPrimaryResult = await resolveVylaPrimary({
-                id,
-                type,
-                season: Number(season) || 1,
-                episode: Number(episode) || 1,
-                preferredVylaKey: vylaTargetKey,
-                onProgress,
-                isFallback: false,
-            });
-
-            if (vylaPrimaryResult && vylaPrimaryResult.success && vylaPrimaryResult.sources?.length > 0) {
-                return {
-                    ...vylaPrimaryResult,
-                    isVylaPrimary: true,
-                    attemptIndex: 0,
-                    triedProviders: [...triedProviders, vylaPrimaryResult.provider],
-                };
-            }
-        } catch (vylaErr) {
-            console.warn('Vyla primary resolver notice:', vylaErr);
+        if (primaryResult && primaryResult.success && primaryResult.sources?.length > 0) {
+            return {
+                ...primaryResult,
+                isPrimary: true,
+                attemptIndex: 0,
+                triedProviders: [...triedProviders, primaryResult.provider],
+            };
         }
+    } catch (apiErr) {
+        console.warn('Youplex API primary resolver notice:', apiErr);
     }
 
-    // --- PHASE 2 (FALLBACK): Failover to @p-stream/providers & cloud scrapers ---
+    // --- PHASE 2 (FALLBACK): Failover to @p-stream/providers & fallback scrapers ---
     onProgress?.({
         type: 'fallback_start',
-        message: 'Primary Vyla sources exhausted. Activating secondary @p-stream fallback...',
+        message: 'Switching to backup sources...',
     });
 
     let secondaryQueue = [...PSTREAM_SOURCES.map((s) => s.id)];
@@ -515,7 +514,7 @@ export async function scrapeMediaWithAutoSwitch({
                 ...result,
                 isFallback: true,
                 attemptIndex: i,
-                triedProviders: [...triedProviders, ...VYLA_PROVIDERS.map((v) => v.id), provId],
+                triedProviders: [...triedProviders, ...YOUPLEX_API_PROVIDERS.map((v) => v.id), provId],
             };
         }
     }
@@ -524,7 +523,7 @@ export async function scrapeMediaWithAutoSwitch({
         success: false,
         sources: [],
         subtitles: [],
-        triedProviders: [...triedProviders, ...VYLA_PROVIDERS.map((v) => v.id), ...secondaryQueue],
+        triedProviders: [...triedProviders, ...YOUPLEX_API_PROVIDERS.map((v) => v.id), ...secondaryQueue],
     };
 }
 
