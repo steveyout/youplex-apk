@@ -104,6 +104,7 @@ export const MaterialNativePlayer = ({
 
     // Controls Visibility State
     const [controlsVisible, setControlsVisible] = useState(true);
+    const [controlsInteractionTick, setControlsInteractionTick] = useState(0);
     const hideTimeoutRef = useRef(null);
 
     // Netflix Screen Lock state
@@ -164,6 +165,15 @@ export const MaterialNativePlayer = ({
     const [showContinueWatchingModal, setShowContinueWatchingModal] = useState(false);
     const [showCastModal, setShowCastModal] = useState(false);
     const [connectedCastDevice, setConnectedCastDevice] = useState(null);
+
+    const isAnyModalOpen =
+        showProviderModal ||
+        showQualityModal ||
+        showSubtitleModal ||
+        showSpeedModal ||
+        showEpisodesModal ||
+        showContinueWatchingModal ||
+        showCastModal;
 
     // Subtitles
     const [selectedSubtitleId, setSelectedSubtitleId] = useState(null);
@@ -239,27 +249,56 @@ export const MaterialNativePlayer = ({
     const resetControlsTimer = useCallback(() => {
         if (isScreenLocked) return;
         setControlsVisible(true);
-        if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
-        hideTimeoutRef.current = setTimeout(() => {
-            setControlsVisible(false);
-        }, 4000);
+        setControlsInteractionTick((t) => t + 1);
+    }, [isScreenLocked]);
+
+    const handleControlFocus = useCallback(() => {
+        if (isScreenLocked) return;
+        setControlsInteractionTick((t) => t + 1);
     }, [isScreenLocked]);
 
     const toggleControls = useCallback(() => {
         if (isScreenLocked) return;
         if (controlsVisible) {
+            if (hideTimeoutRef.current) {
+                clearTimeout(hideTimeoutRef.current);
+                hideTimeoutRef.current = null;
+            }
             setControlsVisible(false);
-            if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
         } else {
             resetControlsTimer();
         }
     }, [controlsVisible, resetControlsTimer, isScreenLocked]);
 
+    useEffect(() => {
+        if (hideTimeoutRef.current) {
+            clearTimeout(hideTimeoutRef.current);
+            hideTimeoutRef.current = null;
+        }
+        if (!controlsVisible || isScreenLocked || !isPlaying || isBuffering || isScrubbing || isAnyModalOpen) {
+            return;
+        }
+        hideTimeoutRef.current = setTimeout(() => {
+            setControlsVisible(false);
+        }, 4000);
+
+        return () => {
+            if (hideTimeoutRef.current) {
+                clearTimeout(hideTimeoutRef.current);
+                hideTimeoutRef.current = null;
+            }
+        };
+    }, [controlsVisible, isScreenLocked, isPlaying, isBuffering, isScrubbing, isAnyModalOpen, controlsInteractionTick]);
+
     // Screen Touch Handler with Double-Tap to Seek (Netflix Style)
     const handleScreenTouch = (evt) => {
         if (isScreenLocked) return;
+        if (isTV) {
+            toggleControls();
+            return;
+        }
         const now = Date.now();
-        const touchX = evt.nativeEvent.locationX;
+        const touchX = evt?.nativeEvent?.locationX ?? 0;
         const screenW = progressBarWidth.current || SCREEN_WIDTH;
 
         if (now - lastTapRef.current.time < 320) {
@@ -648,7 +687,8 @@ export const MaterialNativePlayer = ({
             <Pressable
                 style={StyleSheet.absoluteFill}
                 onPress={handleScreenTouch}
-                focusable={false}
+                focusable={isTV && !controlsVisible && !isScreenLocked && !isAnyModalOpen}
+                hasTVPreferredFocus={isTV && !controlsVisible && !isScreenLocked && !isAnyModalOpen}
             />
 
             {/* Subtitles Overlay */}
@@ -740,13 +780,10 @@ export const MaterialNativePlayer = ({
             )}
 
             {/* --- CONTROLS OVERLAY --- */}
-            {!isScreenLocked && (
+            {!isScreenLocked && controlsVisible && (
                 <View
-                    style={[
-                        styles.controlsOverlay,
-                        { opacity: controlsVisible ? 1 : 0 },
-                    ]}
-                    pointerEvents={controlsVisible ? 'box-none' : 'none'}
+                    style={styles.controlsOverlay}
+                    pointerEvents="box-none"
                 >
                     {/* TOP BAR */}
                     <LinearGradient
@@ -762,7 +799,7 @@ export const MaterialNativePlayer = ({
                         <View style={styles.topBar}>
                             <Pressable
                                 focusable={true}
-                                hasTVPreferredFocus={true}
+                                onFocus={handleControlFocus}
                                 onPress={onClose}
                                 style={({ focused }) => [
                                     styles.iconButton,
@@ -786,6 +823,7 @@ export const MaterialNativePlayer = ({
                                 {/* Screen Lock Toggle */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setIsScreenLocked(true);
                                         setControlsVisible(false);
@@ -801,6 +839,7 @@ export const MaterialNativePlayer = ({
                                 {/* Google Cast Button */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setShowCastModal(true);
                                         if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -817,6 +856,7 @@ export const MaterialNativePlayer = ({
                                 {/* Server / Provider Badge */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setShowProviderModal(true);
                                         if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -840,6 +880,7 @@ export const MaterialNativePlayer = ({
                         {/* Skip -10s */}
                         <Pressable
                             focusable={true}
+                            onFocus={handleControlFocus}
                             onPress={() => handleSeekBy(-10)}
                             style={({ focused }) => [
                                 styles.seekButton,
@@ -854,6 +895,8 @@ export const MaterialNativePlayer = ({
                         {/* Big Play / Pause FAB */}
                         <Pressable
                             focusable={true}
+                            hasTVPreferredFocus={isTV}
+                            onFocus={handleControlFocus}
                             onPress={handlePlayPause}
                             style={({ focused }) => [
                                 styles.playPauseWrapper,
@@ -890,6 +933,7 @@ export const MaterialNativePlayer = ({
                         {/* Skip +10s */}
                         <Pressable
                             focusable={true}
+                            onFocus={handleControlFocus}
                             onPress={() => handleSeekBy(10)}
                             style={({ focused }) => [
                                 styles.seekButton,
@@ -953,6 +997,7 @@ export const MaterialNativePlayer = ({
                                 {/* Volume / Mute Button */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={handleToggleMute}
                                     style={({ focused }) => [
                                         styles.bottomBtn,
@@ -978,6 +1023,7 @@ export const MaterialNativePlayer = ({
                                 {/* Quality Selector Button */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setShowQualityModal(true);
                                         if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -996,6 +1042,7 @@ export const MaterialNativePlayer = ({
                                 {/* CC Subtitles Button */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setShowSubtitleModal(true);
                                         if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -1023,6 +1070,7 @@ export const MaterialNativePlayer = ({
                                 {/* Speed Selector */}
                                 <Pressable
                                     focusable={true}
+                                    onFocus={handleControlFocus}
                                     onPress={() => {
                                         setShowSpeedModal(true);
                                         if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -1040,6 +1088,7 @@ export const MaterialNativePlayer = ({
                                 {isTV && (
                                     <Pressable
                                         focusable={true}
+                                        onFocus={handleControlFocus}
                                         onPress={handleFitToggle}
                                         style={({ focused }) => [
                                             styles.bottomBtn,
@@ -1067,6 +1116,7 @@ export const MaterialNativePlayer = ({
                                 {isLandscape && continueWatching?.length > 0 && (
                                     <Pressable
                                         focusable={true}
+                                        onFocus={handleControlFocus}
                                         onPress={() => {
                                             setShowContinueWatchingModal(true);
                                             if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -1085,6 +1135,7 @@ export const MaterialNativePlayer = ({
                                 {isLandscape && type === 'tv' && episodes?.length > 0 && (
                                     <Pressable
                                         focusable={true}
+                                        onFocus={handleControlFocus}
                                         onPress={() => {
                                             setShowEpisodesModal(true);
                                             if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
@@ -1103,6 +1154,7 @@ export const MaterialNativePlayer = ({
                                 {isLandscape && type === 'tv' && Boolean(onNextEpisode) && (
                                     <Pressable
                                         focusable={true}
+                                        onFocus={handleControlFocus}
                                         onPress={onNextEpisode}
                                         style={({ focused }) => [
                                             styles.nextEpisodeWrapper,
@@ -1125,6 +1177,7 @@ export const MaterialNativePlayer = ({
                                 {Boolean(onToggleOrientation) && !isTV && (
                                     <Pressable
                                         focusable={true}
+                                        onFocus={handleControlFocus}
                                         onPress={onToggleOrientation}
                                         style={({ focused }) => [
                                             styles.bottomBtn,

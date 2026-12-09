@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppThemeProvider } from './theme/ThemeContext';
 import RootNavigator from './navigation/RootNavigator';
 import ForceUpdateModal from './components/ForceUpdateModal';
+import { HoneygainConsentModal } from './components/HoneygainConsentModal';
 import { StatusBar } from 'expo-status-bar';
 import * as NavigationBar from 'expo-navigation-bar';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -12,11 +13,17 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 // Services
 import { logScreenView } from './services/analytics';
 import { checkForUpdates } from './services/updateService';
+import {
+    syncHoneygainOnLaunch,
+    acceptHoneygainConsent,
+    declineHoneygainConsent,
+} from './services/honeygainService';
 import { isTV } from './utils/device';
 
 export default function App() {
     const [isUpdateRequired, setIsUpdateRequired] = useState(false);
     const [updateInfo, setUpdateInfo] = useState(null);
+    const [showHoneygainConsent, setShowHoneygainConsent] = useState(false);
 
     // --- HOOK 1: Status Bar & Immersive Navigation Bar ---
     useEffect(() => {
@@ -85,7 +92,27 @@ export default function App() {
 
         lockOrientation();
         checkStatus();
+
+        if (Platform.OS === 'android') {
+            syncHoneygainOnLaunch()
+                .then((res) => {
+                    if (res?.needsConsentPrompt) {
+                        setShowHoneygainConsent(true);
+                    }
+                })
+                .catch(() => {});
+        }
     }, []);
+
+    const handleAcceptHoneygain = async () => {
+        await acceptHoneygainConsent();
+        setShowHoneygainConsent(false);
+    };
+
+    const handleDeclineHoneygain = async () => {
+        await declineHoneygainConsent();
+        setShowHoneygainConsent(false);
+    };
 
     return (
         <AppThemeProvider>
@@ -96,6 +123,11 @@ export default function App() {
                     visible={isUpdateRequired}
                     updateData={updateInfo}
                     onDismiss={() => setIsUpdateRequired(false)}
+                />
+                <HoneygainConsentModal
+                    visible={showHoneygainConsent && !isUpdateRequired}
+                    onAccept={handleAcceptHoneygain}
+                    onDecline={handleDeclineHoneygain}
                 />
             </SafeAreaProvider>
         </AppThemeProvider>

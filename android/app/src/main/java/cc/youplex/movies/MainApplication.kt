@@ -2,6 +2,7 @@ package cc.youplex.movies
 
 import android.app.Application
 import android.content.res.Configuration
+import android.util.Log
 
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
@@ -10,6 +11,7 @@ import com.facebook.react.ReactPackage
 import com.facebook.react.ReactHost
 import com.facebook.react.common.ReleaseLevel
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
+import com.honeygain.hgsdk.HgSdk
 
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ExpoReactHostFactory
@@ -21,8 +23,7 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          add(HoneygainPackage())
         }
     )
   }
@@ -36,6 +37,14 @@ class MainApplication : Application(), ReactApplication {
     }
     loadReactNative(this)
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
+    try {
+      HoneygainModule.ensureInitialized(applicationContext)
+      if (HgSdk.isOptedIn) {
+        HgSdk.start()
+      }
+    } catch (e: Exception) {
+      Log.w("HoneygainSDK", "Deferred init warning: ${e.message}")
+    }
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

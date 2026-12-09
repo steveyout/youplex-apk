@@ -154,7 +154,10 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
-    implementation ("app.pawns:android-pawns-sdk:1.7.0")
+    implementation(files("libs/hgsdk.aar"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.protobuf:protobuf-javalite:3.25.5")
+    implementation("org.msgpack:msgpack-core:0.9.8")
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";

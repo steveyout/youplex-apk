@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
@@ -28,6 +28,13 @@ import { TopBar } from '../components/TopBar';
 import { clearHistory } from '../services/historyService';
 import { clearBookmarks } from '../services/bookmarksService';
 import { ALL_PLAYBACK_SOURCES, DEFAULT_PROVIDER_ID } from '../services/providerService';
+import {
+    getHoneygainStatus,
+    getConsentDecision,
+    acceptHoneygainConsent,
+    declineHoneygainConsent,
+} from '../services/honeygainService';
+import { HoneygainConsentModal } from '../components/HoneygainConsentModal';
 import { isTV } from '../utils/device';
 
 export const SettingsScreen = () => {
@@ -36,7 +43,30 @@ export const SettingsScreen = () => {
     const [selectedProvider, setSelectedProvider] = useState(DEFAULT_PROVIDER_ID);
     const [autoFailover, setAutoFailover] = useState(true);
     const [showProviderPicker, setShowProviderPicker] = useState(false);
+    const [honeygainEnabled, setHoneygainEnabled] = useState(false);
+    const [showHoneygainModal, setShowHoneygainModal] = useState(false);
     const [notice, setNotice] = useState('');
+
+    useEffect(() => {
+        if (Platform.OS !== 'android') return;
+        Promise.all([getHoneygainStatus(), getConsentDecision()])
+            .then(([status, decision]) => {
+                setHoneygainEnabled(Boolean(status?.isOptedIn || decision === 'accepted'));
+            })
+            .catch(() => {});
+    }, []);
+
+    const handleToggleHoneygain = async (nextVal) => {
+        setHoneygainEnabled(nextVal);
+        if (nextVal) {
+            await acceptHoneygainConsent();
+            setNotice('Honeygain network sharing enabled.');
+        } else {
+            await declineHoneygainConsent();
+            setNotice('Honeygain network sharing disabled.');
+        }
+        setTimeout(() => setNotice(''), 3000);
+    };
 
     const handleClearHistory = async () => {
         await clearHistory();
@@ -233,7 +263,65 @@ export const SettingsScreen = () => {
                     </View>
                 </View>
 
-                {/* SECTION 4: ABOUT */}
+                {/* SECTION 4: PRIVACY & NETWORK SHARING (Android) */}
+                {Platform.OS === 'android' && (
+                    <View style={styles.section}>
+                        <Text style={styles.sectionLabel}>PRIVACY & NETWORK SHARING</Text>
+                        <View style={styles.card}>
+                            <Pressable
+                                focusable={true}
+                                onPress={() => handleToggleHoneygain(!honeygainEnabled)}
+                                style={({ focused }) => [
+                                    styles.rowPressable,
+                                    focused && styles.rowFocused,
+                                ]}
+                            >
+                                <View style={styles.rowLeft}>
+                                    <View style={styles.iconCircle}>
+                                        <Shield size={18} color="#FF2442" />
+                                    </View>
+                                    <View style={{ flex: 1, paddingRight: 10 }}>
+                                        <Text style={styles.rowTitle}>Honeygain Bandwidth Sharing</Text>
+                                        <Text style={styles.rowDesc}>
+                                            {honeygainEnabled
+                                                ? 'Active — sharing unused internet bandwidth'
+                                                : 'Disabled — tap to review or opt in'}
+                                        </Text>
+                                    </View>
+                                </View>
+                                <Switch
+                                    value={honeygainEnabled}
+                                    onValueChange={handleToggleHoneygain}
+                                    trackColor={{ false: '#202632', true: '#FF2442' }}
+                                    thumbColor="#FFFFFF"
+                                />
+                            </Pressable>
+
+                            <View style={styles.divider} />
+
+                            <Pressable
+                                focusable={true}
+                                style={({ focused }) => [styles.rowPressable, focused && styles.rowFocused]}
+                                onPress={() => setShowHoneygainModal(true)}
+                            >
+                                <View style={styles.rowLeft}>
+                                    <View style={styles.iconCircle}>
+                                        <Info size={18} color="#98A2B3" />
+                                    </View>
+                                    <View>
+                                        <Text style={styles.rowTitle}>Consent &amp; Terms of Service</Text>
+                                        <Text style={styles.rowDesc}>
+                                            Review Honeygain SDK disclosures &amp; privacy policy
+                                        </Text>
+                                    </View>
+                                </View>
+                                <ChevronRight size={18} color="#98A2B3" />
+                            </Pressable>
+                        </View>
+                    </View>
+                )}
+
+                {/* SECTION 5: ABOUT */}
                 <View style={styles.section}>
                     <Text style={styles.sectionLabel}>ABOUT</Text>
                     <View style={styles.card}>
@@ -256,6 +344,18 @@ export const SettingsScreen = () => {
                     </View>
                 </View>
             </ScrollView>
+
+            <HoneygainConsentModal
+                visible={showHoneygainModal}
+                onAccept={async () => {
+                    await handleToggleHoneygain(true);
+                    setShowHoneygainModal(false);
+                }}
+                onDecline={async () => {
+                    await handleToggleHoneygain(false);
+                    setShowHoneygainModal(false);
+                }}
+            />
         </View>
     );
 };
